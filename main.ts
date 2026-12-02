@@ -21,9 +21,11 @@
 //   - Rejected on evidence: a -70 bps per-slice stop-loss (PnL fell to $16.45 — it sold
 //     dip bottoms, same failure as v1's trailing stop) and a volatility-adaptive TP
 //     (16-28 bps by 30-bar range: $20.83, only 100 trades).
-// Robustness: v3 scores +$10.30 on the previous round's dev window, essentially the
-// same as v2's +$10.38 there, so the retune is not fitted to one window alone.
-// Dev backtest this round: net PnL +$22.21, 138 trades, max DD 2.78%, win rate 90.9%.
+//   - v3.1 revision: high-gate 100 -> 150 bps. On this window the wider gate lets the
+//     bot buy deeper pullbacks that still revert (same 138 trades, PnL $22.21 -> $23.29,
+//     max DD 2.78% -> 2.67%); on the previous round's window it changes nothing ($10.30
+//     either way), so it is not fitted to one window alone.
+// Dev backtest this round: net PnL +$23.29, 138 trades, max DD 2.67%, win rate 90.9%.
 //
 // Deterministic: no clock, no randomness, no network, no files. All comparisons are
 // exact bigint cross-multiplications; no floating point anywhere.
@@ -36,7 +38,7 @@ const DONCHIAN_BARS = 30;
 const WARMUP_BARS = 30;
 const BUY_BPS = 9n; // pullback below the 30-bar high that triggers a buy
 const TP_BPS = 17n; // take profit per slice
-const HGATE_BPS = 100n; // buys only within 100 bps of the 120-bar high
+const HGATE_BPS = 150n; // buys only within 150 bps of the 120-bar high (v3.1: deeper pullbacks still revert on this window)
 const UP_STEP_BPS = 8n; // dead zone: add only this far above the last buy...
 const DOWN_STEP_BPS = 15n; // ...or this far below it (never twice at the same level)
 const KNIFE_BPS = 30n; // falling-knife filter: skip buys while the last 5 bars fell this far
@@ -137,7 +139,7 @@ await runBars({
       }
     }
 
-    // Buy one $100 slice on a pullback: inside the 100 bps high-gate, outside the
+    // Buy one $100 slice on a pullback: inside the 150 bps high-gate, outside the
     // dead zone around the last buy, not into a falling knife, position under $1000,
     // cash for one slice.
     const posValue = state.value(symbol, qty);

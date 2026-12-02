@@ -15,7 +15,7 @@ upward drift, and a $100 round trip costs ~15 bps in fees + slippage + impact, s
 fast small scalps lose money. This bot trades slower swings instead:
 
 - **Buy** $100 slices on a 9 bps pullback below the 30-bar Donchian high, only
-  within 100 bps of the 120-bar high (no buying into a hard grind down), only
+  within 150 bps of the 120-bar high (no buying into a hard grind down), only
   outside a dead zone around the last buy: at least 8 bps above it or 15 bps below
   it, so the bot never stacks slices at the same flat level — and never while the
   last 5 bars fell more than 30 bps (falling-knife filter).
@@ -43,7 +43,7 @@ node cli/makefun.mjs grade-local --kit . --bot /path/to/this/repo --driver proce
 
 v2 baseline on this round's dev window: net PnL **+$16.94**, 76 trades, max
 drawdown 2.86% (exact-fill backtest).
-v3: net PnL **+$22.21**, 138 trades, max drawdown 2.78%, win rate 90.9%.
+v3: net PnL **+$23.29**, 138 trades, max drawdown 2.67%, win rate 90.9% (after the v3.1 high-gate widening; v3.0 was +$22.21 / 2.78%).
 Cross-check on the previous round's dev window: v3 **+$10.30** vs v2 **+$10.38**,
 so the retune is not fitted to one window alone.
 
