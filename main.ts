@@ -1,22 +1,29 @@
-// btc-race-4h: Donchian pullback swing trader on CBBTC (cbBTC/USDC, 1-min bars).
+// btc-race-4h-20261201-1000: Donchian pullback swing trader on CBBTC (cbBTC/USDC, 1-min bars).
 //
 // Idea: BTC 1-min returns on the dev window are close to a random walk with a slight
 // upward drift, and a round trip costs ~15 bps at $100 size, so small fast scalps lose
-// money. The edge here is slower: buy $100 slices on a 15 bps pullback below the
-// 30-bar Donchian high, take profit slice by slice at +25 bps, and let slices ride
+// money. The edge here is slower: buy $100 slices on a small pullback below the
+// 30-bar Donchian high, take profit slice by slice at +17 bps, and let slices ride
 // multi-hour uptrends by re-buying pullbacks above the last buy.
 //
-// v2 revision (from backtest evidence on the frozen 24h dev window, exact-fill sim):
-// v1's 120 bps trailing stop sold at the dip bottom and forfeited the rally that
-// followed, and its sell-skip (no sells while the 30-bar return was above +25 bps)
-// delayed exits so fewer round trips completed. Both are removed. In their place:
-// a dead-zone accumulation control — a new slice only at least 8 bps above or 20 bps
-// below the last buy — because v1's successor (a last-buy pyramid with a 3 bps
-// tolerance) bought six slices at the same flat level into the dip and lost $11.83
-// on that chunk alone; the dead zone caps the same chunk at about -$3.95. A
-// 100 bps high-gate (no buys more than 100 bps below the 120-bar high) replaces the
-// 120-bar return gate, take profit widens to +25 bps, max position to $1000, and the
-// warm-up shortens to 30 bars. Dev backtest: net PnL +$10.38, 40 trades, max DD 2.2%.
+// v3 revision (from backtest evidence on this round's frozen 24h dev window, exact-fill sim).
+// Carried over from v2 (btc-race-4h-20261129-1500, placed), then retuned for this round:
+//   - TP 25 -> 17 bps and buy pullback 15 -> 9 bps: on this window the tighter exit
+//     completes far more round trips (138 trades vs 76) while keeping the win rate at
+//     ~91%, because most pullback bounces revert within a few bars and the wider target
+//     left slices stranded through the next dip. Net PnL $16.94 -> $22.21.
+//   - Dead-zone down-step 20 -> 15 bps: lets the bot re-add sooner on a shallow dip
+//     without stacking at one flat level (the up-step stays 8 bps).
+//   - NEW: falling-knife filter — no buys while the last 5 bars fell more than 30 bps.
+//     Buying a pullback inside a sharp 5-minute slide kept catching the knife; the
+//     filter skips those buys and costs nothing on this window (same 138 trades, PnL
+//     $22.21 vs $22.47 without it, max DD 2.78% vs 2.84%).
+//   - Rejected on evidence: a -70 bps per-slice stop-loss (PnL fell to $16.45 — it sold
+//     dip bottoms, same failure as v1's trailing stop) and a volatility-adaptive TP
+//     (16-28 bps by 30-bar range: $20.83, only 100 trades).
+// Robustness: v3 scores +$10.30 on the previous round's dev window, essentially the
+// same as v2's +$10.38 there, so the retune is not fitted to one window alone.
+// Dev backtest this round: net PnL +$22.21, 138 trades, max DD 2.78%, win rate 90.9%.
 //
 // Deterministic: no clock, no randomness, no network, no files. All comparisons are
 // exact bigint cross-multiplications; no floating point anywhere.
@@ -27,11 +34,12 @@ const BPS = 10_000n;
 const MAX_SLIPPAGE_BPS = 10_000; // fills are priced at the next bar's open; never refuse on slippage
 const DONCHIAN_BARS = 30;
 const WARMUP_BARS = 30;
-const BUY_BPS = 15n; // pullback below the 30-bar high that triggers a buy
-const TP_BPS = 25n; // take profit per slice
+const BUY_BPS = 9n; // pullback below the 30-bar high that triggers a buy
+const TP_BPS = 17n; // take profit per slice
 const HGATE_BPS = 100n; // buys only within 100 bps of the 120-bar high
 const UP_STEP_BPS = 8n; // dead zone: add only this far above the last buy...
-const DOWN_STEP_BPS = 20n; // ...or this far below it (never twice at the same level)
+const DOWN_STEP_BPS = 15n; // ...or this far below it (never twice at the same level)
+const KNIFE_BPS = 30n; // falling-knife filter: skip buys while the last 5 bars fell this far
 const COOLDOWN_BARS = 1;
 const SLICE_USD = 100n;
 const MAX_POS_USD = 1000n;
@@ -110,7 +118,12 @@ await runBars({
 
     const qty = positionQty(state);
 
-    // Take profit on the oldest slice at +25 bps.
+    // Falling-knife filter: the last 5 bars' return in bps; a sharp slide means the
+    // pullback is still falling, so no new buys until the slide flattens.
+    const ret5 = n >= 6 ? ((c - closes[n - 6]!) * BPS) / closes[n - 6]! : 0n;
+    const fallingKnife = ret5 <= -KNIFE_BPS;
+
+    // Take profit on the oldest slice at +17 bps.
     if (slices.length > 0 && i - lastAction >= COOLDOWN_BARS) {
       const head = slices[0]!;
       if (c * BPS >= head.entry * (BPS + TP_BPS)) {
@@ -125,7 +138,8 @@ await runBars({
     }
 
     // Buy one $100 slice on a pullback: inside the 100 bps high-gate, outside the
-    // dead zone around the last buy, position under $1000, cash for one slice.
+    // dead zone around the last buy, not into a falling knife, position under $1000,
+    // cash for one slice.
     const posValue = state.value(symbol, qty);
     const canAdd =
       lastBuyPx === 0n || c * BPS >= lastBuyPx * (BPS + UP_STEP_BPS) || c * BPS <= lastBuyPx * (BPS - DOWN_STEP_BPS);
@@ -134,6 +148,7 @@ await runBars({
       posValue + sliceNotional <= maxPosQuote &&
       c * BPS >= hi120 * (BPS - HGATE_BPS) &&
       canAdd &&
+      !fallingKnife &&
       c * BPS <= hi30 * (BPS - BUY_BPS) &&
       i - lastAction >= COOLDOWN_BARS
     ) {
